@@ -248,23 +248,33 @@ def formatear_normas(texto):
         return intro + "\n\n" + "\n".join(bullets)
     return intro
 
-#Convierte las comas en saltos de línea, en la columna de servicios
+#Convierte la columna de servicios en viñetas.
+#Cada servicio va en su propia línea dentro de la celda del Sheets (Alt+Enter).
+#Si la celda tiene una sola línea, se separa por comas.
+#Las líneas que empiezan con "(" (ej: la cita del Ministerio) se muestran como nota debajo de la lista.
 def formatear_servicios(texto):
     if pd.isna(texto):
         return ""
 
-    partes = str(texto).split(",")
-    intro = partes[0].strip()
-    bullets = []
+    lineas = [l.strip() for l in str(texto).splitlines() if l.strip()]
+    if len(lineas) == 1:
+        lineas = [p.strip() for p in lineas[0].split(",") if p.strip()]
 
-    for p in partes[1:]:
-        p = p.strip()
-        if p:
-            bullets.append(f"- {p}")
+    items = []
+    notas = []
+    for linea in lineas:
+        linea = re.sub(r"^[-•*]\s*", "", linea)  #quita viñetas escritas a mano
+        if linea.startswith("("):
+            notas.append(linea)
+        elif linea:
+            items.append(f"<li>{linea}</li>")
 
-    if bullets:
-        return intro + "\n\n" + "\n".join(bullets)
-    return intro
+    html = ""
+    if items:
+        html += f'<ul class="bullet-list">{"".join(items)}</ul>'
+    for nota in notas:
+        html += f'<div style="font-size:0.85rem;color:#587061;margin-top:8px;">{nota}</div>'
+    return html
 
 #Conexión con google sheets para importar los datos 
 @st.cache_data(ttl=60) #Significa que cada 60s se trae la info de la tabla 
