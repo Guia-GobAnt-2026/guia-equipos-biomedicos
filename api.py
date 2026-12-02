@@ -173,6 +173,12 @@ st.markdown(
         color: #24352c;
     }
 
+    .nota {
+        font-size: 0.85rem;
+        color: #587061;
+        margin-top: 8px;
+    }
+
     .stTabs [data-baseweb="tab-list"] {
         gap: 8px;
     }
@@ -210,48 +216,86 @@ def limpiar(texto):
     texto = re.sub(r"[^a-z0-9]+", "_", texto)
     return texto
 
+#Detecta líneas que son notas: "Nota:", "Notas:", "Nota 1:", etc.
+def es_nota(linea):
+    return re.match(r"^\s*notas?\b", linea, re.IGNORECASE) is not None
+
+#Las notas se muestran en gris y más pequeñas (clase .nota del CSS)
+def nota_html(linea):
+    return f'<div class="nota">{linea}</div>'
+
+#Arma el HTML final: texto de introducción + viñetas + notas debajo
+def armar_html(intro="", items=None, notas=None):
+    html = intro
+    if items:
+        html += f'<ul class="bullet-list">{"".join(f"<li>{i}</li>" for i in items)}</ul>'
+    for nota in notas or []:
+        html += nota_html(nota)
+    return html
+
+#Para los campos de texto normal: las líneas "Nota..." salen en gris pequeño
+def formatear_texto(texto):
+    if pd.isna(texto):
+        return ""
+
+    partes = []
+    normal = []
+    for linea in str(texto).splitlines():
+        linea = linea.strip()
+        if not linea:
+            continue
+        if es_nota(linea):
+            if normal:
+                partes.append(" ".join(normal))
+                normal = []
+            partes.append(nota_html(linea))
+        else:
+            normal.append(linea)
+    if normal:
+        partes.append(" ".join(normal))
+    return "".join(partes)
+
 #Convierte texto de seguido en lista
 def formatear_lista(texto):
     if pd.isna(texto):
         return ""
 
-    lineas = str(texto).split("\n")
     items = []
-
-    for linea in lineas:
+    notas = []
+    for linea in str(texto).split("\n"):
         linea = linea.strip()
         linea = re.sub(r"^\d+\.\s*", "", linea) #Aquí elimina la numeración de las espec. para ponerlos en viñetas
-        if linea:
-            items.append(f"<li>{linea}</li>")
+        if not linea:
+            continue
+        if es_nota(linea):
+            notas.append(linea)
+        else:
+            items.append(linea)
+    return armar_html(items=items, notas=notas)
 
-    if not items:
-        return ""
-
-    return f'<ul class="bullet-list">{"".join(items)}</ul>'
-
-#Cambia los asteriscos por saltos de línea (se usaba en las normas)
+#Cambia los asteriscos por viñetas (se usaba en las normas)
 def formatear_normas(texto):
     if pd.isna(texto):
         return ""
 
-    texto = str(texto)
-    partes = texto.split("*")
-    intro = partes[0].strip()
-    bullets = []
-
+    partes = str(texto).split("*")
+    intro = formatear_texto(partes[0])
+    items = []
+    notas = []
     for p in partes[1:]:
         p = p.strip().replace("\n", " ")
-        if p:
-            bullets.append(f"- {p}")
-
-    if bullets:
-        return intro + "\n\n" + "\n".join(bullets)
-    return intro
+        if not p:
+            continue
+        if es_nota(p):
+            notas.append(p)
+        else:
+            items.append(p)
+    return armar_html(intro=intro, items=items, notas=notas)
 
 #Convierte la columna de servicios en viñetas.
 #Cada servicio va en su propia línea dentro de la celda del Sheets (Alt+Enter).
 #Si la celda tiene una sola línea, se separa por comas.
-#Las líneas que empiezan con "(" (ej: la cita del Ministerio) se muestran como nota debajo de la lista.
+#Las líneas que empiezan con "(" (cita del Ministerio) o con "Nota" salen como nota debajo de la lista.
 def formatear_servicios(texto):
     if pd.isna(texto):
         return ""
@@ -264,17 +308,11 @@ def formatear_servicios(texto):
     notas = []
     for linea in lineas:
         linea = re.sub(r"^[-•*]\s*", "", linea)  #quita viñetas escritas a mano
-        if linea.startswith("("):
+        if linea.startswith("(") or es_nota(linea):
             notas.append(linea)
         elif linea:
-            items.append(f"<li>{linea}</li>")
-
-    html = ""
-    if items:
-        html += f'<ul class="bullet-list">{"".join(items)}</ul>'
-    for nota in notas:
-        html += f'<div style="font-size:0.85rem;color:#587061;margin-top:8px;">{nota}</div>'
-    return html
+            items.append(linea)
+    return armar_html(items=items, notas=notas)
 
 #Conexión con google sheets para importar los datos 
 @st.cache_data(ttl=60) #Significa que cada 60s se trae la info de la tabla 
@@ -365,19 +403,19 @@ tabs = st.tabs(
 with tabs[0]:
     if "codigo_gmdn" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Código GMDN</div>{ficha["codigo_gmdn"]}</div>',
+            f'<div class="card"><div class="card-title">Código GMDN</div>{formatear_texto(ficha["codigo_gmdn"])}</div>',
             unsafe_allow_html=True,
         )
 
     if "definicion" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Definición</div>{ficha["definicion"]}</div>',
+            f'<div class="card"><div class="card-title">Definición</div>{formatear_texto(ficha["definicion"])}</div>',
             unsafe_allow_html=True,
         )
 
     if "finalidad_clinica" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Finalidad clinica</div>{ficha["finalidad_clinica"]}</div>',
+            f'<div class="card"><div class="card-title">Finalidad clinica</div>{formatear_texto(ficha["finalidad_clinica"])}</div>',
             unsafe_allow_html=True,
         )
 
@@ -399,13 +437,13 @@ with tabs[1]:
 
     if "preinstalacion" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Preinstalación</div>{ficha["preinstalacion"]}</div>',
+            f'<div class="card"><div class="card-title">Preinstalación</div>{formatear_texto(ficha["preinstalacion"])}</div>',
             unsafe_allow_html=True,
         )
 
     if "accesorios_consumibles_y_repuestos" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Accesorios, consumibles y repuestos</div>{ficha["accesorios_consumibles_y_repuestos"]}</div>',
+            f'<div class="card"><div class="card-title">Accesorios, consumibles y repuestos</div>{formatear_texto(ficha["accesorios_consumibles_y_repuestos"])}</div>',
             unsafe_allow_html=True,
         )
 
@@ -413,19 +451,19 @@ with tabs[1]:
 with tabs[2]:
     if "entrenamiento" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Entrenamiento</div>{ficha["entrenamiento"]}</div>',
+            f'<div class="card"><div class="card-title">Entrenamiento</div>{formatear_texto(ficha["entrenamiento"])}</div>',
             unsafe_allow_html=True,
         )
 
     if "garantia" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Garantía</div>{ficha["garantia"]}</div>',
+            f'<div class="card"><div class="card-title">Garantía</div>{formatear_texto(ficha["garantia"])}</div>',
             unsafe_allow_html=True,
         )
 
     if "mantenimiento" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Mantenimiento</div>{ficha["mantenimiento"]}</div>',
+            f'<div class="card"><div class="card-title">Mantenimiento</div>{formatear_texto(ficha["mantenimiento"])}</div>',
             unsafe_allow_html=True,
         )
 
@@ -440,7 +478,7 @@ with tabs[3]:
 
     if "normas_para_el_fabricante" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Normas para el fabricante</div>{ficha["normas_para_el_fabricante"]}</div>',
+            f'<div class="card"><div class="card-title">Normas para el fabricante</div>{formatear_texto(ficha["normas_para_el_fabricante"])}</div>',
             unsafe_allow_html=True,
         )
 
@@ -453,7 +491,7 @@ with tabs[3]:
 
     if "validacion_clinica" in ficha:
         st.markdown(
-            f'<div class="card"><div class="card-title">Validacion clinica</div>{ficha["validacion_clinica"]}</div>',
+            f'<div class="card"><div class="card-title">Validacion clinica</div>{formatear_texto(ficha["validacion_clinica"])}</div>',
             unsafe_allow_html=True,
         )
 st.markdown(
